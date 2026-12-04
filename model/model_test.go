@@ -226,6 +226,9 @@ func TestModelQueriesHaveTheQueryBuildersClauses(t *testing.T) {
 			"OrWhereLike":       {model.Query[Post]().WhereLike("title", "hel%", false).OrWhereLike("title", "dra%", false).OrderBy("title"), []string{"Draft", "Hello"}},
 			"OrWhereNotLike":    {model.Query[Post]().WhereLike("title", "hel%", false).OrWhereNotLike("title", "%o%", false).OrderBy("title"), []string{"Draft", "Hello"}},
 			"ForPage":           {model.Query[Post]().OrderBy("votes").ForPage(2, 1), []string{"Popular"}},
+			"WhereAny":          {model.Query[Post]().WhereAny([]string{"title", "slug"}, "=", "hello"), []string{"Hello"}},
+			"WhereAll":          {model.Query[Post]().WhereAll([]string{"title", "slug"}, "like", "%o%"), []string{"Hello", "Popular"}},
+			"WhereNone":         {model.Query[Post]().WhereNone([]string{"title", "slug"}, "like", "%o%"), []string{"Draft"}},
 			"Reorder":           {model.Query[Post]().OrderBy("title").Reorder().OrderByDesc("votes").Limit(1), []string{"Draft"}},
 			"WhereDistinctFrom": {model.Query[Post]().WhereDistinctFrom("published_at", nil), []string{"Hello", "Popular"}},
 			"WhereExists": {
@@ -319,6 +322,12 @@ func TestModelQueryClausesCheckAndQualifyTheirColumns(t *testing.T) {
 		"WhereFullText":          {model.Query[Post]().WhereFullText(search).OrderByRelevance(search), `"modeltest_posts"."title"`},
 		"OrderByVectorDistance":  {model.Query[Post]().OrderByVectorDistance("body", db.Vector{1, 0}), `"modeltest_posts"."body"`},
 		"GroupBy":                {model.Query[Post]().GroupBy("id"), `group by "modeltest_posts"."id"`},
+		"WhereAll":               {model.Query[Post]().WhereAll([]string{"title", "slug"}, "like", "%go%"), `where ("modeltest_posts"."title" like $1 and "modeltest_posts"."slug" like $2)`},
+		"OrWhereAll":             {model.Query[Post]().Where("votes", ">", 1).OrWhereAll([]string{"title", "slug"}, "=", "go"), `or ("modeltest_posts"."title" = $2 and "modeltest_posts"."slug" = $3)`},
+		"WhereAny":               {model.Query[Post]().WhereAny([]string{"title", "body"}, "like", "%go%"), `where ("modeltest_posts"."title" like $1 or "modeltest_posts"."body" like $2)`},
+		"OrWhereAny":             {model.Query[Post]().Where("votes", ">", 1).OrWhereAny([]string{"title", "body"}, "=", "go"), `or ("modeltest_posts"."title" = $2 or "modeltest_posts"."body" = $3)`},
+		"WhereNone":              {model.Query[Post]().WhereNone([]string{"title", "body"}, "like", "%go%"), `where not ("modeltest_posts"."title" like $1 or "modeltest_posts"."body" like $2)`},
+		"OrWhereNone":            {model.Query[Post]().Where("votes", ">", 1).OrWhereNone([]string{"title", "body"}, "=", "go"), `or not ("modeltest_posts"."title" = $2 or "modeltest_posts"."body" = $3)`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sql, _, err := test.query.ToSQL(ctx)
@@ -336,6 +345,9 @@ func TestModelQueryClausesCheckAndQualifyTheirColumns(t *testing.T) {
 		"LimitPer":          func() { model.Query[Post]().LimitPer("titel") },
 		"GroupBy":           func() { model.Query[Post]().GroupBy("id", "titel") },
 		"WhereVector":       func() { model.Query[Post]().WhereVectorSimilarTo("titel", db.Vector{1}, 0.5) },
+		"WhereAll":          func() { model.Query[Post]().WhereAll([]string{"title", "titel"}, "=", "go") },
+		"OrWhereAny":        func() { model.Query[Post]().OrWhereAny([]string{"titel"}, "=", "go") },
+		"WhereNone":         func() { model.Query[Post]().WhereNone([]string{"body", "titel"}, "=", "go") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {

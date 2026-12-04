@@ -1682,3 +1682,260 @@ func TestSQLiteLockedAggregateSkipsDerivedTable(t *testing.T) {
 		}
 	}
 }
+
+// whereColumnsCase is one statement from the PHP whereAll, whereAny and
+// whereNone tests, with the SQL and bindings Laravel asserts for it.
+type whereColumnsCase struct {
+	name  string
+	query func(q *db.Query) *db.Query
+	sql   string
+	args  []any
+}
+
+func assertWhereColumns(t *testing.T, cases []whereColumnsCase) {
+	t.Helper()
+
+	conn, err := db.Open(db.Config{URL: "sqlite::memory:"}, drivers...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sql, args, err := c.query(db.Table("users").On(conn).Select("*")).ToSQL(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sql != c.sql {
+				t.Errorf("got  %s\nwant %s", sql, c.sql)
+			}
+			if diff := cmp.Diff(c.args, args); diff != "" {
+				t.Errorf("bindings differ (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func likeOtwell(column string) func(q *db.Query) *db.Query {
+	return func(q *db.Query) *db.Query { return q.Where(column, "like", "%Otwell%") }
+}
+
+func firstNameTaylor(q *db.Query) *db.Query { return q.Where("first_name", "like", "%Taylor%") }
+
+var nameColumns = []string{"last_name", "email"}
+
+func TestWhereAllRequiresEveryColumnToMatch(t *testing.T) {
+	assertWhereColumns(t, []whereColumnsCase{
+		{
+			"equals",
+			func(q *db.Query) *db.Query { return q.WhereAll(nameColumns, "=", "%Otwell%") },
+			`select * from "users" where ("last_name" = ? and "email" = ?)`,
+			[]any{"%Otwell%", "%Otwell%"},
+		},
+		{
+			"not like",
+			func(q *db.Query) *db.Query { return q.WhereAll(nameColumns, "not like", "%Otwell%") },
+			`select * from "users" where ("last_name" not like ? and "email" not like ?)`,
+			[]any{"%Otwell%", "%Otwell%"},
+		},
+		{
+			"groups in place of columns",
+			func(q *db.Query) *db.Query {
+				return q.WhereGroup(func(q *db.Query) *db.Query {
+					return q.WhereGroup(likeOtwell("last_name")).WhereGroup(likeOtwell("email"))
+				})
+			},
+			`select * from "users" where (("last_name" like ?) and ("email" like ?))`,
+			[]any{"%Otwell%", "%Otwell%"},
+		},
+	})
+}
+
+func TestOrWhereAllJoinsTheGroupWithOr(t *testing.T) {
+	assertWhereColumns(t, []whereColumnsCase{
+		{
+			"like",
+			func(q *db.Query) *db.Query { return firstNameTaylor(q).OrWhereAll(nameColumns, "like", "%Otwell%") },
+			`select * from "users" where "first_name" like ? or ("last_name" like ? and "email" like ?)`,
+			[]any{"%Taylor%", "%Otwell%", "%Otwell%"},
+		},
+		{
+			"equals",
+			func(q *db.Query) *db.Query { return firstNameTaylor(q).OrWhereAll(nameColumns, "=", "%Otwell%") },
+			`select * from "users" where "first_name" like ? or ("last_name" = ? and "email" = ?)`,
+			[]any{"%Taylor%", "%Otwell%", "%Otwell%"},
+		},
+		{
+			"groups in place of columns",
+			func(q *db.Query) *db.Query {
+				return firstNameTaylor(q).OrWhereGroup(func(q *db.Query) *db.Query {
+					return q.WhereGroup(likeOtwell("last_name")).WhereGroup(likeOtwell("email"))
+				})
+			},
+			`select * from "users" where "first_name" like ? or (("last_name" like ?) and ("email" like ?))`,
+			[]any{"%Taylor%", "%Otwell%", "%Otwell%"},
+		},
+	})
+}
+
+func TestWhereAnyRequiresOneColumnToMatch(t *testing.T) {
+	assertWhereColumns(t, []whereColumnsCase{
+		{
+			"like",
+			func(q *db.Query) *db.Query { return q.WhereAny(nameColumns, "like", "%Otwell%") },
+			`select * from "users" where ("last_name" like ? or "email" like ?)`,
+			[]any{"%Otwell%", "%Otwell%"},
+		},
+		{
+			"equals",
+			func(q *db.Query) *db.Query { return q.WhereAny(nameColumns, "=", "%Otwell%") },
+			`select * from "users" where ("last_name" = ? or "email" = ?)`,
+			[]any{"%Otwell%", "%Otwell%"},
+		},
+		{
+			"groups in place of columns",
+			func(q *db.Query) *db.Query {
+				return q.WhereGroup(func(q *db.Query) *db.Query {
+					return q.WhereGroup(likeOtwell("last_name")).OrWhereGroup(likeOtwell("email"))
+				})
+			},
+			`select * from "users" where (("last_name" like ?) or ("email" like ?))`,
+			[]any{"%Otwell%", "%Otwell%"},
+		},
+	})
+}
+
+func TestOrWhereAnyJoinsTheGroupWithOr(t *testing.T) {
+	assertWhereColumns(t, []whereColumnsCase{
+		{
+			"like",
+			func(q *db.Query) *db.Query { return firstNameTaylor(q).OrWhereAny(nameColumns, "like", "%Otwell%") },
+			`select * from "users" where "first_name" like ? or ("last_name" like ? or "email" like ?)`,
+			[]any{"%Taylor%", "%Otwell%", "%Otwell%"},
+		},
+		{
+			"equals",
+			func(q *db.Query) *db.Query { return firstNameTaylor(q).OrWhereAny(nameColumns, "=", "%Otwell%") },
+			`select * from "users" where "first_name" like ? or ("last_name" = ? or "email" = ?)`,
+			[]any{"%Taylor%", "%Otwell%", "%Otwell%"},
+		},
+		{
+			"groups in place of columns",
+			func(q *db.Query) *db.Query {
+				return firstNameTaylor(q).OrWhereGroup(func(q *db.Query) *db.Query {
+					return q.WhereGroup(likeOtwell("last_name")).OrWhereGroup(likeOtwell("email"))
+				})
+			},
+			`select * from "users" where "first_name" like ? or (("last_name" like ?) or ("email" like ?))`,
+			[]any{"%Taylor%", "%Otwell%", "%Otwell%"},
+		},
+	})
+}
+
+func TestWhereNoneRequiresNoColumnToMatch(t *testing.T) {
+	assertWhereColumns(t, []whereColumnsCase{
+		{
+			"like",
+			func(q *db.Query) *db.Query { return q.WhereNone(nameColumns, "like", "%Otwell%") },
+			`select * from "users" where not ("last_name" like ? or "email" like ?)`,
+			[]any{"%Otwell%", "%Otwell%"},
+		},
+		{
+			"equals",
+			func(q *db.Query) *db.Query { return q.WhereNone(nameColumns, "=", "Otwell") },
+			`select * from "users" where not ("last_name" = ? or "email" = ?)`,
+			[]any{"Otwell", "Otwell"},
+		},
+		{
+			"after another condition",
+			func(q *db.Query) *db.Query { return firstNameTaylor(q).WhereNone(nameColumns, "like", "%Otwell%") },
+			`select * from "users" where "first_name" like ? and not ("last_name" like ? or "email" like ?)`,
+			[]any{"%Taylor%", "%Otwell%", "%Otwell%"},
+		},
+	})
+}
+
+func TestOrWhereNoneJoinsTheGroupWithOr(t *testing.T) {
+	assertWhereColumns(t, []whereColumnsCase{
+		{
+			"like",
+			func(q *db.Query) *db.Query { return firstNameTaylor(q).OrWhereNone(nameColumns, "like", "%Otwell%") },
+			`select * from "users" where "first_name" like ? or not ("last_name" like ? or "email" like ?)`,
+			[]any{"%Taylor%", "%Otwell%", "%Otwell%"},
+		},
+		{
+			"equals",
+			func(q *db.Query) *db.Query { return firstNameTaylor(q).OrWhereNone(nameColumns, "=", "%Otwell%") },
+			`select * from "users" where "first_name" like ? or not ("last_name" = ? or "email" = ?)`,
+			[]any{"%Taylor%", "%Otwell%", "%Otwell%"},
+		},
+	})
+}
+
+func TestWhereColumnGroupsCompareNilWithIsNull(t *testing.T) {
+	assertWhereColumns(t, []whereColumnsCase{
+		{
+			"any",
+			func(q *db.Query) *db.Query { return q.WhereAny(nameColumns, "=", nil) },
+			`select * from "users" where ("last_name" is null or "email" is null)`,
+			[]any{},
+		},
+		{
+			"none",
+			func(q *db.Query) *db.Query { return q.WhereNone(nameColumns, "=", nil) },
+			`select * from "users" where not ("last_name" is null or "email" is null)`,
+			[]any{},
+		},
+	})
+}
+
+func TestWhereColumnGroupsRejectNoColumnsAndUnknownOperators(t *testing.T) {
+	conn, err := db.Open(db.Config{URL: "sqlite::memory:"}, drivers...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	q := db.Table("users").On(conn)
+	for name, query := range map[string]*db.Query{
+		"WhereAll without columns":    q.WhereAll(nil, "=", 1),
+		"OrWhereAll without columns":  q.OrWhereAll([]string{}, "=", 1),
+		"WhereAny without columns":    q.WhereAny(nil, "=", 1),
+		"OrWhereAny without columns":  q.OrWhereAny(nil, "=", 1),
+		"WhereNone without columns":   q.WhereNone(nil, "=", 1),
+		"OrWhereNone without columns": q.OrWhereNone(nil, "=", 1),
+	} {
+		method, _, _ := strings.Cut(name, " ")
+		if _, _, err := query.ToSQL(t.Context()); err == nil || !strings.Contains(err.Error(), method+" needs at least one column") {
+			t.Errorf("%s returned %v, want an error naming %s", name, err, method)
+		}
+	}
+
+	if _, _, err := q.WhereAny(nameColumns, "between", 1).ToSQL(t.Context()); err == nil || !strings.Contains(err.Error(), "isn't an operator") {
+		t.Errorf("an unknown operator returned %v, want an operator error", err)
+	}
+}
+
+func TestWhereColumnGroupsFilterRows(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		posts := db.Table("dbtest_posts").On(conn).OrderBy("title")
+
+		for _, c := range []struct {
+			name  string
+			query *db.Query
+			want  []string
+		}{
+			{"WhereAny", posts.WhereAny([]string{"votes", "user_id"}, ">", 50), []string{"Draft", "Popular"}},
+			{"WhereAll", posts.WhereAll([]string{"votes", "user_id"}, ">", 0), []string{"Draft", "Hello", "Popular"}},
+			{"WhereNone", posts.WhereNone([]string{"votes"}, ">", 50), []string{"Hello"}},
+			{"OrWhereAny", posts.Where("title", "=", "Hello").OrWhereAny([]string{"title", "body"}, "=", "Draft"), []string{"Draft", "Hello"}},
+			{"OrWhereNone", posts.Where("title", "=", "Draft").OrWhereNone([]string{"published_at"}, "=", nil), []string{"Draft", "Hello", "Popular"}},
+			{"OrWhereAll", posts.Where("title", "=", "Draft").OrWhereAll([]string{"votes"}, "<", 50), []string{"Draft", "Hello"}},
+		} {
+			if got := titles(t, c.query); !slices.Equal(got, c.want) {
+				t.Errorf("%s kept %v, want %v", c.name, got, c.want)
+			}
+		}
+	})
+}

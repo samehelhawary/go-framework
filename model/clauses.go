@@ -52,6 +52,52 @@ func (b *Builder[T]) WhereSub(sub *db.Query, operator string, value any) *Builde
 	return b.with(b.query.WhereSub(sub, operator, value))
 }
 
+// WhereAll keeps models for which every one of columns compares with value
+// using operator, as described by [db.Query.WhereAll]. Each column is checked
+// against T.
+func (b *Builder[T]) WhereAll(columns []string, operator string, value any) *Builder[T] {
+	return b.with(b.query.WhereAll(b.columns(columns), operator, value))
+}
+
+// OrWhereAll adds a [Builder.WhereAll] group joined with OR.
+func (b *Builder[T]) OrWhereAll(columns []string, operator string, value any) *Builder[T] {
+	return b.with(b.query.OrWhereAll(b.columns(columns), operator, value))
+}
+
+// WhereAny keeps models for which at least one of columns compares with value
+// using operator, as described by [db.Query.WhereAny]. Each column is checked
+// against T.
+func (b *Builder[T]) WhereAny(columns []string, operator string, value any) *Builder[T] {
+	return b.with(b.query.WhereAny(b.columns(columns), operator, value))
+}
+
+// OrWhereAny adds a [Builder.WhereAny] group joined with OR.
+func (b *Builder[T]) OrWhereAny(columns []string, operator string, value any) *Builder[T] {
+	return b.with(b.query.OrWhereAny(b.columns(columns), operator, value))
+}
+
+// WhereNone keeps models for which none of columns compares with value using
+// operator, as described by [db.Query.WhereNone]. Each column is checked
+// against T.
+func (b *Builder[T]) WhereNone(columns []string, operator string, value any) *Builder[T] {
+	return b.with(b.query.WhereNone(b.columns(columns), operator, value))
+}
+
+// OrWhereNone adds a [Builder.WhereNone] group joined with OR.
+func (b *Builder[T]) OrWhereNone(columns []string, operator string, value any) *Builder[T] {
+	return b.with(b.query.OrWhereNone(b.columns(columns), operator, value))
+}
+
+// columns checks and qualifies each of columns, as a read names them.
+func (b *Builder[T]) columns(columns []string) []string {
+	checked := make([]string, len(columns))
+	for i, column := range columns {
+		checked[i] = b.schema.column(column)
+	}
+
+	return checked
+}
+
 // WherePast keeps models whose column timestamp is before the application's
 // current time.
 func (b *Builder[T]) WherePast(column string) *Builder[T] {

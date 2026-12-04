@@ -316,6 +316,30 @@ select * from "posts" where "published_at" is not null and ("featured" = $1 or "
 
 `OrWhereGroup` joins its group with `or`. When a query has other conditions beside an `OrWhere`, put the `OrWhere` inside a group, so a condition that a shared function adds later still applies to every row.
 
+To compare several columns with the same value, `WhereAny` keeps rows where at least one column matches, `WhereAll` keeps rows where every column matches, and `WhereNone` keeps rows where no column matches. Each adds its comparisons as one group:
+
+```go
+users := db.Table("users").
+	WhereEq("active", true).
+	WhereAny([]string{"name", "email", "phone"}, "like", "Example%")
+```
+
+```sql
+select * from "users" where "active" = $1 and ("name" like $2 or "email" like $3 or "phone" like $4)
+```
+
+```go
+albums := db.Table("albums").
+	WhereEq("published", true).
+	WhereNone([]string{"title", "lyrics", "tags"}, "like", "%explicit%")
+```
+
+```sql
+select * from "albums" where "published" = $1 and not ("title" like $2 or "lyrics" like $3 or "tags" like $4)
+```
+
+`OrWhereAny`, `OrWhereAll`, and `OrWhereNone` join their group with `or`. Comparing with `nil` uses `is null`, as in `Where`. An empty column list is an error when the query runs. Model queries check each column against the model's fields.
+
 <a name="lists-and-ranges"></a>
 ### Lists and ranges
 

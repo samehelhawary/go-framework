@@ -516,6 +516,80 @@ func (q *Query) group(boolean string, group func(q *Query) *Query) *Query {
 	return q.add(boolean, parenthesized(inner.wheres))
 }
 
+// WhereAll adds an AND condition that every one of columns compares with value
+// using operator, as in [Query.Where], wrapped in one group:
+//
+//	q.WhereAll([]string{"last_name", "email"}, "like", "%Otwell%")
+//	// where ("last_name" like ? and "email" like ?)
+//
+// An empty columns list causes the query to return an error.
+func (q *Query) WhereAll(columns []string, operator string, value any) *Query {
+	return q.whereColumns("WhereAll", "and", "and", "", columns, operator, value)
+}
+
+// OrWhereAll adds a [Query.WhereAll] group joined to prior conditions with OR.
+func (q *Query) OrWhereAll(columns []string, operator string, value any) *Query {
+	return q.whereColumns("OrWhereAll", "or", "and", "", columns, operator, value)
+}
+
+// WhereAny adds an AND condition that at least one of columns compares with
+// value using operator, as in [Query.Where], wrapped in one group:
+//
+//	q.WhereAny([]string{"name", "email", "phone"}, "like", "Example%")
+//	// where ("name" like ? or "email" like ? or "phone" like ?)
+//
+// An empty columns list causes the query to return an error.
+func (q *Query) WhereAny(columns []string, operator string, value any) *Query {
+	return q.whereColumns("WhereAny", "and", "or", "", columns, operator, value)
+}
+
+// OrWhereAny adds a [Query.WhereAny] group joined to prior conditions with OR.
+func (q *Query) OrWhereAny(columns []string, operator string, value any) *Query {
+	return q.whereColumns("OrWhereAny", "or", "or", "", columns, operator, value)
+}
+
+// WhereNone adds an AND condition that none of columns compares with value
+// using operator, as in [Query.Where], wrapped in one negated group:
+//
+//	q.WhereNone([]string{"title", "lyrics", "tags"}, "like", "%explicit%")
+//	// where not ("title" like ? or "lyrics" like ? or "tags" like ?)
+//
+// An empty columns list causes the query to return an error.
+func (q *Query) WhereNone(columns []string, operator string, value any) *Query {
+	return q.whereColumns("WhereNone", "and", "or", "not ", columns, operator, value)
+}
+
+// OrWhereNone adds a [Query.WhereNone] group joined to prior conditions with
+// OR.
+func (q *Query) OrWhereNone(columns []string, operator string, value any) *Query {
+	return q.whereColumns("OrWhereNone", "or", "or", "not ", columns, operator, value)
+}
+
+// whereColumns compares each of columns with value, joins the comparisons with
+// joiner, and adds them as one parenthesized condition, preceded by prefix.
+func (q *Query) whereColumns(method, boolean, joiner, prefix string, columns []string, operator string, value any) *Query {
+	if len(columns) == 0 {
+		return q.fail(fmt.Errorf("db: %s needs at least one column", method))
+	}
+
+	inner := &Query{table: q.table}
+	for _, column := range columns {
+		inner = inner.where(joiner, column, operator, value)
+	}
+	if inner.err != nil {
+		return q.fail(inner.err)
+	}
+
+	group := parenthesized(inner.wheres)
+
+	return q.add(boolean, func(conn *DB) (Expr, error) {
+		expr, err := group(conn)
+		expr.SQL = prefix + expr.SQL
+
+		return expr, err
+	})
+}
+
 // WhereGroupOn defers building a parenthesized AND condition group until the
 // query runs so group can inspect the active [*DB], such as its registered
 // [DB.Morphs].
