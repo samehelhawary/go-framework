@@ -9,6 +9,7 @@
     - [Shortening and wrapping](#shortening-and-wrapping)
     - [Padding, masking, and cleaning](#padding-masking-and-cleaning)
     - [Matching](#matching)
+    - [Checking formats](#checking-formats)
 - [Random strings and identifiers](#random-strings-and-identifiers)
 - [Numbers](#numbers)
     - [Money](#money)
@@ -172,7 +173,56 @@ str.Resembles("posts/1/edit", "*/edit")  // true
 str.Resembles("posts", "posts/*")        // false
 ```
 
-For a plain substring, prefix, or suffix, use the standard library's `strings.Contains`, `strings.HasPrefix`, and `strings.HasSuffix`. For more complex patterns, use the standard library's [`regexp`](https://pkg.go.dev/regexp) package.
+You may pass several patterns, and the string matches when any of them does. `str.ResemblesFold` works the same way but ignores case:
+
+```go
+str.Resembles("admin/users", "posts/*", "admin/*") // true
+str.ResemblesFold("FOO/bar", "foo/*")              // true
+```
+
+For regular expressions, use `str.IsMatch`, `str.Match`, and `str.MatchAll`. Patterns use Go's [`regexp`](https://pkg.go.dev/regexp) syntax without delimiters, so a case-insensitive pattern starts with `(?i)` instead of ending with `/i`. Lookarounds and backreferences aren't supported, and an invalid pattern panics:
+
+| Function | Result |
+| --- | --- |
+| `str.IsMatch("Hello, Laravel!", "(?i)laravel")` | `true` |
+| `str.IsMatch("Hello, Laravel!", "^laravel", "!$")` | `true` |
+| `str.Match("foo bar", "foo (.*)")` | `bar` |
+| `str.Match("foo bar", "bar")` | `bar` |
+| ``str.MatchAll("bar fun bar fly", `f(\w*)`)`` | `["un" "ly"]` |
+
+`str.Match` and `str.MatchAll` return the pattern's first group when it has one and the whole match otherwise. When nothing matches, `str.Match` returns an empty string and `str.MatchAll` returns `nil`.
+
+These functions inspect a string's contents:
+
+| Function | Result |
+| --- | --- |
+| `str.ContainsAll("Taylor Otwell", "Taylor", "Otwell")` | `true` |
+| `str.ContainsAllFold("Taylor Otwell", "taylor", "otwell")` | `true` |
+| `str.Position("Hello, World!", "W")` | `7`, `true` |
+| `str.Position("This is a test string, test again.", "test", 15)` | `23`, `true` |
+| `str.Length("こんにちは")` | `5` |
+| `str.CharAt("「こんにちは世界」", -2)` | `界`, `true` |
+
+`str.Position` and `str.CharAt` count characters rather than bytes, and a negative offset or index counts back from the end. Both report `false` when there's nothing to return.
+
+For a plain substring, prefix, or suffix, use the standard library's `strings.Contains`, `strings.HasPrefix`, and `strings.HasSuffix`. To check for any one of several substrings, call `strings.Contains` in a loop or use `slices.ContainsFunc`.
+
+<a name="checking-formats"></a>
+### Checking formats
+
+These functions report whether a string has a format, such as before you store a value that didn't come through [validation](validation.md):
+
+| Function | Result |
+| --- | --- |
+| `str.IsASCII("Laravel")` | `true` |
+| ``str.IsJSON(`{"first": "John"}`)`` | `true` |
+| `str.IsURL("https://laravel.com")` | `true` |
+| `str.IsURL("ftp://example.com", "https")` | `false` |
+| `str.IsUUID("a0a2a2d2-0b87-4a18-83f2-2529882be2de")` | `true` |
+| `str.IsUUID("a0a2a2d2-0b87-4a18-83f2-2529882be2de", 7)` | `false` |
+| `str.IsULID("01ARZ3NDEKTSV4RRFFQ69G5FAV")` | `true` |
+
+`str.IsURL` accepts any registered scheme, such as `ftp` or `mailto`, unless you list the schemes you allow. `str.IsUUID` accepts any version unless you pass one; version `0` accepts only the nil UUID and `str.UUIDMax` only the max UUID. These functions share their checks with the validation rules, so `str.IsJSON`, `str.IsUUID`, and `str.IsULID` agree with `rule.JSON`, `rule.UUID`, and `rule.ULID` for a string, and `str.IsURL` agrees with `rule.URLSchemes` given the same schemes.
 
 <a name="random-strings-and-identifiers"></a>
 ## Random strings and identifiers

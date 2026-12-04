@@ -15,6 +15,11 @@
 // For tokens, passwords, and unique identifiers, use [Random], [Password],
 // [UUID], [UUID7], and [ULID].
 //
+// To check a string's format or contents, use [IsJSON], [IsURL], [IsUUID],
+// [IsULID], [IsMatch], [Match], [ContainsAll], and [Position]. For a plain
+// substring, prefix, or suffix, use the standard library's [strings.Contains],
+// [strings.HasPrefix], and [strings.HasSuffix].
+//
 // For case folding and prefix or suffix removal, use the standard library's
 // [strings.ToUpper], [strings.ToLower], [strings.TrimPrefix], and
 // [strings.TrimSuffix]. All lengths, positions, and widths in this package

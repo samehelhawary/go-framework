@@ -193,10 +193,39 @@ func Swap(s string, replacements map[string]string) string {
 	return strings.NewReplacer(pairs...).Replace(s)
 }
 
-// Resembles reports whether s matches pattern using case-sensitive wildcard
-// matching where * matches zero or more characters. For example,
-// Resembles("posts/1/edit", "posts/*") returns true.
-func Resembles(s, pattern string) bool {
+// Resembles reports whether s matches any of the patterns using
+// case-sensitive wildcard matching where * matches zero or more characters,
+// including line breaks. For example, Resembles("posts/1/edit", "posts/*")
+// returns true. With no patterns, Resembles returns false.
+func Resembles(s string, patterns ...string) bool {
+	return slices.ContainsFunc(patterns, func(pattern string) bool {
+		return resembles(s, pattern, func(a, b rune) bool { return a == b })
+	})
+}
+
+// ResemblesFold is like [Resembles] but ignores case, so
+// ResemblesFold("FOO/bar", "foo/*") returns true.
+func ResemblesFold(s string, patterns ...string) bool {
+	return slices.ContainsFunc(patterns, func(pattern string) bool {
+		return resembles(s, pattern, equalFold)
+	})
+}
+
+// equalFold reports whether two characters are equal under Unicode case folding.
+func equalFold(a, b rune) bool {
+	if a == b {
+		return true
+	}
+	for r := unicode.SimpleFold(a); r != a; r = unicode.SimpleFold(r) {
+		if r == b {
+			return true
+		}
+	}
+
+	return false
+}
+
+func resembles(s, pattern string, equal func(a, b rune) bool) bool {
 	text, wild := []rune(s), []rune(pattern)
 	p, t := 0, 0
 	star, starText := -1, 0
@@ -205,7 +234,7 @@ func Resembles(s, pattern string) bool {
 		case p < len(wild) && wild[p] == '*':
 			star, starText = p, t
 			p++
-		case p < len(wild) && wild[p] == text[t]:
+		case p < len(wild) && equal(wild[p], text[t]):
 			p++
 			t++
 		case star >= 0:

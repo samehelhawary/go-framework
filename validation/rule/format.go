@@ -2,25 +2,19 @@ package rule
 
 import (
 	"encoding/base64"
-	"encoding/json/jsontext"
-	"errors"
-	"io"
 	"math"
 	"math/big"
 	"net"
 	"net/netip"
-	"net/url"
 	"reflect"
 	"regexp"
-	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
-	"uuid"
 
 	"golang.org/x/net/idna"
 
+	"go.laravel.com/internal/textcheck"
 	"go.laravel.com/numeric"
 	"go.laravel.com/validation"
 )
@@ -40,11 +34,11 @@ var (
 	URL = URLSchemes("http", "https")
 	// UUID requires a 36-character hyphenated UUID.
 	UUID = Check{name: "uuid", passes: func(f validation.Field) bool {
-		_, ok := parseUUID(f.String())
+		_, ok := textcheck.ParseUUID(f.String())
 		return ok
 	}}
 	// ULID requires a 26-character ULID, such as "01ARZ3NDEKTSV4RRFFQ69G5FAV".
-	ULID = matching("ulid", regexp.MustCompile(`^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$`))
+	ULID = matching("ulid", textcheck.ULIDPattern)
 	// IP requires a valid IPv4 or IPv6 address without a zone identifier.
 	IP = ip("ip", func(netip.Addr) bool { return true })
 	// IPv4 requires a valid IPv4 address.
@@ -75,16 +69,16 @@ var (
 		case *big.Int:
 			return value != nil
 		case numeric.Decimal:
-			return validJSON(value.String())
+			return textcheck.JSON(value.String())
 		case bool:
 			return value
 		case string:
-			return validJSON(value)
+			return textcheck.JSON(value)
 		default:
 			rv := reflect.ValueOf(value)
 			switch {
 			case rv.Kind() == reflect.String:
-				return validJSON(rv.String())
+				return textcheck.JSON(rv.String())
 			case rv.Kind() == reflect.Bool:
 				return rv.Bool()
 			case rv.CanInt(), rv.CanUint():
@@ -109,7 +103,7 @@ var (
 func URLSchemes(schemes ...string) Check {
 	return Check{name: "url", passes: func(f validation.Field) bool {
 		text, ok := stringValue(f.Value)
-		return ok && validURL(text, schemes)
+		return ok && textcheck.URL(text, schemes)
 	}}
 }
 
@@ -172,58 +166,10 @@ func validQuoted(text string) bool {
 	return true
 }
 
-func validURL(text string, schemes []string) bool {
-	if strings.ContainsFunc(text, func(r rune) bool {
-		return r < utf8.RuneSelf && !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' || strings.ContainsRune("!$&'()*+,-./:;=?@_~%#[]", r)) ||
-			unicode.IsControl(r) || unicode.IsSpace(r)
-	}) {
-		return false
-	}
-	scheme, rest, ok := strings.Cut(text, "://")
-	authority, _, _ := strings.Cut(rest, "/")
-	authority, _, _ = strings.Cut(authority, "?")
-	authority, _, _ = strings.Cut(authority, "#")
-	if !ok || authority == "" || !slices.ContainsFunc(schemes, func(allowed string) bool { return strings.EqualFold(allowed, scheme) }) {
-		return false
-	}
-
-	link, err := url.Parse(text)
-	if err != nil || link.Host == "" {
-		return false
-	}
-	if port := link.Port(); port != "" {
-		if number, err := strconv.Atoi(port); err != nil || number > 65535 {
-			return false
-		}
-	}
-
-	return validHost(link.Hostname(), strings.HasPrefix(link.Host, "["))
-}
-
-// validHost reports whether a URL's host is an IP address or a domain. A
-// host whose last label is a number must be an IPv4 address.
-func validHost(host string, bracketed bool) bool {
-	if host == "" {
-		return false
-	}
-	if bracketed {
-		address, err := netip.ParseAddr(host)
-		return err == nil && address.Is6()
-	}
-	labels := strings.Split(host, ".")
-	if last := labels[len(labels)-1]; last != "" && strings.Trim(last, "0123456789") == "" {
-		address, err := netip.ParseAddr(host)
-		return err == nil && address.Is4()
-	}
-	ascii, err := domains.ToASCII(host)
-
-	return err == nil && ascii != "" && ascii != "."
-}
-
 // UUIDVersion requires a hyphenated UUID of the given version, such as 4 or 7.
 func UUIDVersion(version int) Check {
 	return Check{name: "uuid", passes: func(f validation.Field) bool {
-		id, ok := parseUUID(f.String())
+		id, ok := textcheck.ParseUUID(f.String())
 		return ok && int(id[6]>>4) == version
 	}}
 }
@@ -244,30 +190,6 @@ func NotRegex(pattern string) Check {
 		text, ok := textOf(f)
 		return ok && !compiled.MatchString(text)
 	}}
-}
-
-// validJSON reports whether text is one JSON value. An object may repeat a
-// name, and the value may nest at most 511 levels deep, as Laravel allows.
-func validJSON(text string) bool {
-	dec := jsontext.NewDecoder(strings.NewReader(text), jsontext.AllowDuplicateNames(true))
-	for {
-		if _, err := dec.ReadToken(); err != nil || dec.StackDepth() > 511 {
-			return false
-		}
-		if dec.StackDepth() == 0 {
-			_, err := dec.ReadToken()
-			return errors.Is(err, io.EOF)
-		}
-	}
-}
-
-func parseUUID(text string) (uuid.UUID, bool) {
-	if len(text) != 36 {
-		return uuid.UUID{}, false
-	}
-	id, err := uuid.Parse(text)
-
-	return id, err == nil
 }
 
 func ip(name string, version func(netip.Addr) bool) Check {
